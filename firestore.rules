@@ -1,0 +1,247 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================================================
+    // HELPER FUNCTIONS & ROLE-BASED ACCESS CONTROL (RBAC)
+    // ============================================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    
+    function hasRole(roleName) {
+      return isAuthenticated() && (
+        (request.auth.token.role == roleName) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         getUserDoc().role == roleName)
+      );
+    }
+    
+    function isAdmin() {
+      return hasRole('ADMIN');
+    }
+    
+    function isFarmer() {
+      return hasRole('PETANI');
+    }
+    
+    function isDriver() {
+      return hasRole('DRIVER');
+    }
+
+    // ============================================================================
+    // 1. USERS COLLECTION
+    // ============================================================================
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId)
+        && request.resource.data.role != 'ADMIN'
+        && (!('verificationStatus' in request.resource.data) || request.resource.data.verificationStatus != 'VERIFIED');
+      // Mencegah eskalasi hak akses (Role & VerificationStatus hanya boleh diubah Admin)
+      allow update: if isOwner(userId) && 
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'verificationStatus']) || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // ============================================================================
+    // 2. FARMERS (PROFIL MITRA TANI / POKTAN)
+    // ============================================================================
+    match /farmers/{farmerId} {
+      allow read: if true;
+      allow create, update: if isAuthenticated() && (request.auth.uid == farmerId || isAdmin());
+      allow delete: if isAdmin();
+    }
+
+    // ============================================================================
+    // 3. CATEGORIES & BANNERS (MANAGED BY ADMIN)
+    // ============================================================================
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ============================================================================
+    // 4. PRODUCTS (MULTI-VENDOR COMMODITIES)
+    // ============================================================================
+    match /products/{productId} {
+      allow read: if true;
+      
+      // Hanya Petani pemilik atau Admin yang dapat menambah & mengedit produk
+      allow create: if isAuthenticated() && 
+        (request.resource.data.farmerId == request.auth.uid || isAdmin()) &&
+        request.resource.data.basePricePerKg > 0 &&
+        request.resource.data.name.size() > 2;
+
+      allow update: if isAuthenticated() && 
+        (resource.data.farmerId == request.auth.uid || isAdmin()) &&
+        request.resource.data.basePricePerKg > 0;
+
+      allow delete: if isAuthenticated() && (resource.data.farmerId == request.auth.uid || isAdmin());
+    }
+
+    // ============================================================================
+    // 5. CARTS (MULTI-VENDOR USER CART)
+    // ============================================================================
+    match /carts/{buyerId} {
+      allow read, write: if isOwner(buyerId);
+    }
+
+    // ============================================================================
+    // 6. ORDERS (SERVER-SIDE PRICE TAMPERING PROTECTION & LIFECYCLE)
+    // ============================================================================
+    match /orders/{orderId} {
+      // Pembeli terkait, Petani yang produknya dipesan, Kurir, atau Admin
+      allow read: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.vendorSubOrders.hasAny([{'farmerId': request.auth.uid}]) ||
+        isAdmin() ||
+        isDriver()
+      );
+
+      // Pembuatan Order: Validasi kalkulasi finansial
+      allow create: if isAuthenticated() &&
+        request.resource.data.buyerId == request.auth.uid &&
+        request.resource.data.overallStatus == 'WAITING_PAYMENT' &&
+        request.resource.data.grandTotalPayable == (
+          request.resource.data.totalProductAmount + 
+          request.resource.data.totalLogisticsCost + 
+          request.resource.data.platformServiceFee
+        );
+
+      // Pembaruan Status Transaksi Berdasarkan Role (State Machine Guard)
+      allow update: if isAuthenticated() && (
+        // Pembeli: Dapat membatalkan sebelum dibayar
+        (resource.data.buyerId == request.auth.uid && 
+         resource.data.overallStatus == 'WAITING_PAYMENT' && 
+         request.resource.data.overallStatus == 'CANCELLED') ||
+        
+        // Petani: Mengonfirmasi panen & kesiapan muatan
+        (resource.data.vendorSubOrders.hasAny([{'farmerId': request.auth.uid}]) &&
+         request.resource.data.overallStatus in ['ORDER_ACCEPTED_BY_FARMER', 'HARVESTING_PACKING', 'READY_FOR_PICKUP']) ||
+
+        // Driver / Ekspedisi Ro-Ro: Memperbarui status muatan & pengantaran
+        (isDriver() && request.resource.data.overallStatus in ['IN_DELIVERY_RORO', 'DELIVERED']) ||
+
+        // Admin: Verifikasi rekening bersama (Escrow) & pencairan dana
+        isAdmin()
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ============================================================================
+    // 7. CHATS & REALTIME MESSAGING (SUB-COLLECTION)
+    // ============================================================================
+    match /chats/{conversationId} {
+      allow read: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid || 
+        resource.data.farmerId == request.auth.uid || 
+        isAdmin()
+      );
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid || 
+        resource.data.farmerId == request.auth.uid
+      );
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated();
+        allow create: if isAuthenticated() && request.resource.data.senderId == request.auth.uid;
+        allow update: if isAuthenticated() && (resource.data.receiverId == request.auth.uid || resource.data.senderId == request.auth.uid);
+      }
+    }
+
+    // ============================================================================
+    // 8. SUB-ORDERS (MULTI-VENDOR SPLIT-ORDERS)
+    // ============================================================================
+    match /sub_orders/{subOrderId} {
+      allow read: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.farmerId == request.auth.uid ||
+        isAdmin() ||
+        isDriver()
+      );
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && (
+        resource.data.farmerId == request.auth.uid ||
+        resource.data.buyerId == request.auth.uid ||
+        isAdmin() ||
+        isDriver()
+      );
+    }
+
+    // ============================================================================
+    // 9. PRE-ORDERS & ESTIMASI PANEN (PETANI)
+    // ============================================================================
+    match /pre_orders/{preOrderId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && (request.resource.data.farmerId == request.auth.uid || isAdmin());
+      allow update: if isAuthenticated() && (resource.data.farmerId == request.auth.uid || isAdmin() || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedQuotaKg', 'availableQuotaKg', 'status', 'updatedAt']));
+      allow delete: if isAuthenticated() && (resource.data.farmerId == request.auth.uid || isAdmin());
+    }
+
+    match /pre_order_bookings/{bookingId} {
+      allow read: if isAuthenticated() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.farmerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.buyerId == request.auth.uid;
+      allow update: if isAuthenticated();
+    }
+
+    // ============================================================================
+    // 10. REVIEWS & RATINGS
+    // ============================================================================
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+        request.resource.data.buyerId == request.auth.uid &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5;
+      allow update, delete: if isAuthenticated() && (resource.data.buyerId == request.auth.uid || isAdmin());
+    }
+
+    // Backward compatibility untuk PO Borongan lama
+    match /harvest_listings/{listingId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+
+    match /purchase_orders/{orderId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // B2B Multi-Aktor Collections
+    match /b2b_commodities/{commodityId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+
+    match /b2b_orders/{orderId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /b2b_withdrawals/{withdrawalId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    match /platform_settings/{settingId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+  }
+}

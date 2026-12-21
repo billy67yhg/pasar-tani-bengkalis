@@ -1,0 +1,61 @@
+# Gradle and Android build outputs
+.gradle/
+**/build/
+.kotlin/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local IDE & machine-specific files
+.idea/
+.vscode/
+*.iml
+local.properties
+.DS_Store
+Thumbs.db
+
+# Node.js, Firebase Cloud Functions & vendor dependencies
+**/node_modules/
+vendor/
+functions/lib/
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# Environment variables (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Firebase client configuration (create locally from app/google-services.example.json)
+**/google-services.json
+!app/google-services.example.json
+service-account*.json
+*firebase-adminsdk*.json
+credentials*.json
+*secret*.json
+
+# Signing keys & local credentials
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+
+# Local scratch screenshots
+/screen.png
+/login_screen.png
+/logged_in_screen*.png
+/logout_screen.png

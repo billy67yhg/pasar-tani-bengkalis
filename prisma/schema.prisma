@@ -1,0 +1,322 @@
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [postgis()]
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+// ============================================================================
+// 1. ENUMERASI WILAYAH & BISNIS B2B BENGKALIS
+// ============================================================================
+enum UserRole {
+  PETANI
+  DISTRIBUTOR
+  ADMIN
+}
+
+enum KycStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum BengkalisDistrict {
+  BENGKALIS
+  BANTAN
+  MANDAU
+  PINGGIR
+  BUKIT_BATU
+  SIAK_KECIL
+  RUPAT
+  RUPAT_UTARA
+  BANDAR_LAKSAMANA
+  BATHIN_SOLAPAN
+  TALANG_MUANDAU
+}
+
+enum HarvestStatus {
+  PRA_PANEN        // Pra-Panen (Bisa Pre-Order)
+  SIAP_ANGKUT      // Siap Angkut di Titik Kumpul
+  SELESAI_DIAMBIL  // Habis Terjual / Terangkut
+}
+
+enum NegotiationStatus {
+  PENDING
+  COUNTER_OFFER
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum OrderStatus {
+  MENUNGGU_PEMBAYARAN_ESCROW
+  DANA_ESCROW_TERKUNCI
+  MENUNGGU_PENJEMPUTAN
+  PROSES_TIMBANG_MUAT
+  BARANG_DITERIMA_MUTU_VALID
+  SELESAI_DANA_CAIR
+  DISENGKETAKAN
+  DIBATALKAN
+}
+
+enum EscrowStatus {
+  HELD
+  RELEASED_TO_SELLER
+  REFUNDED_TO_BUYER
+  PARTIALLY_REFUNDED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_FULL_REFUND
+  RESOLVED_SPLIT
+  RESOLVED_RELEASE_SELLER
+  REJECTED
+}
+
+enum PickupLocationType {
+  KEBUN
+  DERMAGA_RORO
+  GUDANG_POKTAN
+  PINGGIR_JALAN_UTAMA
+}
+
+// ============================================================================
+// 2. TABEL USERS & KYC VERIFIKASI IDENTITAS
+// ============================================================================
+model User {
+  id                String            @id @default(uuid())
+  phoneNumber       String            @unique
+  fullName          String
+  email             String?           @unique
+  passwordHash      String
+  role              UserRole
+  kycStatus         KycStatus         @default(UNVERIFIED)
+  district          BengkalisDistrict
+  address           String
+  identityNumber    String?           // NIK KTP Petani / Distributor
+  ktpPhotoUrl       String?
+  poktanName        String?           // Nama Kelompok Tani (Jika Petani)
+  companyName       String?           // PT / CV / UD (Jika Distributor)
+  isSuspended       Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  wallet            Wallet?
+  pickupPoints      PickupPoint[]     @relation("FarmerPickupPoints")
+  products          Product[]         @relation("FarmerProducts")
+  buyerOrders       Order[]           @relation("BuyerOrders")
+  sellerOrders      Order[]           @relation("SellerOrders")
+  buyerNegotiations Negotiation[]     @relation("BuyerNegotiations")
+  sellerNegotiations Negotiation[]    @relation("SellerNegotiations")
+  filedDisputes     Dispute[]         @relation("DisputeFiler")
+  adminResolutions  Dispute[]         @relation("DisputeResolver")
+
+  @@index([phoneNumber])
+  @@index([role, district])
+}
+
+// ============================================================================
+// 3. TABEL TITIK KUMPUL PENJEMPUTAN LOGISTIK
+// ============================================================================
+model PickupPoint {
+  id              String             @id @default(uuid())
+  userId          String
+  name            String             // e.g. "Dermaga Ro-Ro Air Putih", "Kebun Gambut Bantan"
+  type            PickupLocationType @default(KEBUN)
+  district        BengkalisDistrict
+  addressDetails  String
+  latitude        Decimal            @db.Decimal(10, 8)
+  longitude       Decimal            @db.Decimal(11, 8)
+  accessNotes     String?            // e.g. "Akses Fuso 20 Ton", "Colt Diesel Canter 6 Roda"
+  createdAt       DateTime           @default(now())
+
+  user            User               @relation("FarmerPickupPoints", fields: [userId], references: [id], onDelete: Cascade)
+  products        Product[]
+
+  @@index([district])
+}
+
+// ============================================================================
+// 4. TABEL PRODUK & HASIL PANEN PARTAI BESAR (B2B)
+// ============================================================================
+model Product {
+  id                String            @id @default(uuid())
+  farmerId          String
+  pickupPointId     String
+  name              String            // Sawit TBS, Ubi Kayu Gajah, Nanas Madu Gambut
+  variety           String?
+  description       String
+  images            String[]
+  pricePerKg        Decimal           @db.Decimal(12, 2)
+  minOrderKg        Int               // Minimal pembelian grosir (e.g. 2000 Kg)
+  availableStockKg  Int               // Stok tonase tersedia
+  harvestStatus     HarvestStatus     @default(PRA_PANEN)
+  estimatedHarvest  DateTime?
+  isPublished       Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  farmer            User              @relation("FarmerProducts", fields: [farmerId], references: [id], onDelete: Restrict)
+  pickupPoint       PickupPoint       @relation(fields: [pickupPointId], references: [id], onDelete: Restrict)
+  negotiations      Negotiation[]
+  orders            Order[]
+
+  @@index([farmerId])
+  @@index([harvestStatus, isPublished])
+}
+
+// ============================================================================
+// 5. TABEL PROPOSAL TAWAR-MENAWAR B2B (NEGOTIATIONS)
+// ============================================================================
+model Negotiation {
+  id                String            @id @default(uuid())
+  productId         String
+  buyerId           String
+  sellerId          String
+  offeredPricePerKg Decimal           @db.Decimal(12, 2)
+  requestedVolumeKg Int
+  lastCounterBy     UserRole
+  status            NegotiationStatus @default(PENDING)
+  validUntil        DateTime
+  notes             String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  product           Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  buyer             User              @relation("BuyerNegotiations", fields: [buyerId], references: [id])
+  seller            User              @relation("SellerNegotiations", fields: [sellerId], references: [id])
+  resultingOrder    Order?
+
+  @@index([buyerId, status])
+  @@index([sellerId, status])
+}
+
+// ============================================================================
+// 6. TABEL PESANAN & SKEMA PEMOTONGAN PLATFORM FEE (3% - 5%)
+// ============================================================================
+model Order {
+  id                 String             @id @default(uuid())
+  orderNumber        String             @unique // e.g. "PTB-202610-0089"
+  buyerId            String
+  sellerId           String
+  productId          String
+  negotiationId      String?            @unique
+  quantityKg         Int
+  agreedPricePerKg   Decimal            @db.Decimal(12, 2)
+  grossAmount        Decimal            @db.Decimal(14, 2)
+  
+  // Skema Pemotongan Fee Platform (3.00% - 5.00%)
+  platformFeePercent Decimal            @db.Decimal(4, 2)  // e.g. 4.00 (4%)
+  platformFeeAmount  Decimal            @db.Decimal(14, 2) // grossAmount * (feePercent / 100)
+  netFarmerAmount    Decimal            @db.Decimal(14, 2) // grossAmount - platformFeeAmount
+
+  status             OrderStatus        @default(MENUNGGU_PEMBAYARAN_ESCROW)
+  
+  // Kode Verifikasi Serah Terima
+  pickupQrCodeToken  String             @unique @default(uuid())
+  pickupPinCode      String             // 6-digit PIN alternatif offline
+  pickupScheduleDate DateTime?
+  verifiedAt         DateTime?
+  
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  buyer              User               @relation("BuyerOrders", fields: [buyerId], references: [id])
+  seller             User               @relation("SellerOrders", fields: [sellerId], references: [id])
+  product            Product            @relation(fields: [productId], references: [id])
+  negotiation        Negotiation?       @relation(fields: [negotiationId], references: [id])
+  escrowTransaction  EscrowTransaction?
+  dispute            Dispute?
+
+  @@index([orderNumber])
+  @@index([buyerId, status])
+  @@index([sellerId, status])
+}
+
+// ============================================================================
+// 7. TABEL TRANSAKSI REKENING BERSAMA (ESCROW)
+// ============================================================================
+model EscrowTransaction {
+  id                 String             @id @default(uuid())
+  orderId            String             @unique
+  paymentGatewayRef  String?            // Midtrans / Xendit ID
+  virtualAccount     String?            // VA Bank Riau Kepri Syariah / BRI
+  totalAmount        Decimal            @db.Decimal(14, 2)
+  feeAmountDeducted  Decimal            @db.Decimal(14, 2)
+  sellerPayoutAmount Decimal            @db.Decimal(14, 2)
+  status             EscrowStatus       @default(HELD)
+  heldAt             DateTime           @default(now())
+  releasedAt         DateTime?
+  refundedAt         DateTime?
+  proofReceiptUrl    String?
+  createdAt          DateTime           @default(now())
+
+  order              Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+}
+
+// ============================================================================
+// 8. TABEL MEDIASI SENGKETA (DISPUTES)
+// ==========================================
+model Dispute {
+  id                 String             @id @default(uuid())
+  orderId            String             @unique
+  filedById          String
+  resolvedById       String?
+  reason             String             // "Selisih Timbangan Tonase", "Mutu Busuk", dll.
+  evidencePhotos     String[]
+  demandedRefundAmt  Decimal?           @db.Decimal(14, 2)
+  adminResolution    DisputeStatus      @default(OPEN)
+  resolutionNote     String?
+  refundAmount       Decimal?           @db.Decimal(14, 2)
+  releasedAmount     Decimal?           @db.Decimal(14, 2)
+  resolvedAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  order              Order              @relation(fields: [orderId], references: [id])
+  filedBy            User               @relation("DisputeFiler", fields: [filedById], references: [id])
+  resolvedBy         User?              @relation("DisputeResolver", fields: [resolvedById], references: [id])
+
+  @@index([adminResolution])
+}
+
+// ============================================================================
+// 9. TABEL DOMPET DIGITAL PETANI & PENCAIRAN (WITHDRAWALS)
+// ============================================================================
+model Wallet {
+  id                 String             @id @default(uuid())
+  userId             String             @unique
+  activeBalance      Decimal            @default(0.00) @db.Decimal(14, 2)
+  bankName           String             // e.g. "Bank Riau Kepri Syariah", "BRI"
+  accountNumber      String
+  accountHolderName  String
+  updatedAt          DateTime           @updatedAt
+
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  withdrawals        Withdrawal[]
+
+  @@index([userId])
+}
+
+model Withdrawal {
+  id                 String             @id @default(uuid())
+  walletId           String
+  amount             Decimal            @db.Decimal(14, 2)
+  status             String             @default("PENDING")
+  transferReceiptUrl String?
+  requestedAt        DateTime           @default(now())
+  processedAt        DateTime?
+
+  wallet             Wallet             @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+}
