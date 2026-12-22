@@ -1,3 +1,4 @@
+import * as crypto from "crypto";
 import * as functions from "firebase-functions";
 import * as admin from "firebase-admin";
 
@@ -115,6 +116,26 @@ export async function sendWhatsAppNotification(
   }
 }
 
+export function generateSecureOrderNumber(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const randomSuffix = crypto.randomInt(1000, 10000);
+  return `PTB-${year}${month}-${randomSuffix}`;
+}
+
+export function generateSecurePinCode(): string {
+  return crypto.randomInt(100000, 1000000).toString();
+}
+
+export function generateSecureQrToken(orderId: string): string {
+  const randomSuffix = crypto.randomBytes(6).toString("hex").toUpperCase();
+  return `BKS-QR-${orderId}-${randomSuffix}`;
+}
+
+export function generateSecureVirtualAccount(): string {
+  return `8214${crypto.randomInt(1000000000, 10000000000)}`;
+}
+
 // ============================================================================
 // 4. CLOUD FUNCTION: PEMBUATAN ORDER GROSIR & ESCROW SETUP
 // ============================================================================
@@ -152,16 +173,16 @@ export const createB2BEscrowOrder = functions.https.onCall(
     }
 
     const orderRef = db.collection("b2b_orders").doc();
-    const orderNumber = `PTB-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, "0")}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const orderNumber = generateSecureOrderNumber();
     const grossTotal = Math.round(requestedVolumeKg * agreedPricePerKg);
     const feeCalculation = calculatePlatformFee(grossTotal, platformFeePercent);
 
-    // Generate 6-Digit PIN & Unique Secure QR Token
-    const pinCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const qrToken = `BKS-QR-${orderRef.id}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    // Generate 6-Digit PIN & Unique Secure QR Token (CSPRNG)
+    const pinCode = generateSecurePinCode();
+    const qrToken = generateSecureQrToken(orderRef.id);
 
     // Virtual Account Resmi Escrow (Bank Riau Kepri Syariah / BRI)
-    const virtualAccountNumber = `8214${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    const virtualAccountNumber = generateSecureVirtualAccount();
 
     const orderDoc = {
       orderId: orderRef.id,
