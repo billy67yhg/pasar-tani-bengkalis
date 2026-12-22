@@ -8,6 +8,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,35 +57,28 @@ class FirebaseAuthRepositoryImpl(
 
             // Ambil data profil dari Firestore koleksi 'users'
             val userDocRef = firestore.collection("users").document(uid)
-            val docSnap = try {
-                userDocRef.get().await()
-            } catch (_: Exception) {
-                null
-            }
-
-            val userModel: UserModel = if (docSnap != null && docSnap.exists()) {
-                val model = docSnap.toObject(UserModel::class.java)
-                model?.copy(uid = uid) ?: UserModel(
-                    uid = uid,
-                    email = trimmedEmail,
-                    fullName = authResult.user?.displayName ?: trimmedEmail.substringBefore("@")
-                )
-            } else {
-                // Jika dokumen pengguna belum ada di Firestore, buat dokumen baru
-                val defaultModel = UserModel(
-                    uid = uid,
-                    email = trimmedEmail,
-                    fullName = authResult.user?.displayName ?: trimmedEmail.substringBefore("@"),
-                    role = UserRole.PETANI
-                )
-                try {
+            val profileResult = resolveUserProfileOnSignIn(
+                uid = uid,
+                email = trimmedEmail,
+                displayName = authResult.user?.displayName,
+                fetchProfile = {
+                    val docSnap = userDocRef.get().await()
+                    if (docSnap.exists()) {
+                        UserProfileFetchResult.Found(docSnap.toObject(UserModel::class.java))
+                    } else {
+                        UserProfileFetchResult.NotFound
+                    }
+                },
+                createDefaultProfile = { defaultModel ->
                     userDocRef.set(defaultModel).await()
-                } catch (_: Exception) {}
-                defaultModel
-            }
+                }
+            )
 
-            _currentUserState.value = userModel
-            Result.success(userModel)
+            profileResult.onSuccess { userModel ->
+                _currentUserState.value = userModel
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             val friendlyMessage = when (e) {
                 is FirebaseAuthInvalidCredentialsException -> "Email atau kata sandi tidak cocok. Silakan periksa kembali."
@@ -130,5 +124,60 @@ class FirebaseAuthRepositoryImpl(
             auth.signOut()
         } catch (_: Exception) {}
         _currentUserState.value = null
+    }
+}
+
+internal sealed interface UserProfileFetchResult {
+    data class Found(val user: UserModel?) : UserProfileFetchResult
+    data object NotFound : UserProfileFetchResult
+}
+
+internal suspend fun resolveUserProfileOnSignIn(
+    uid: String,
+    email: String,
+    displayName: String?,
+    fetchProfile: suspend () -> UserProfileFetchResult,
+    createDefaultProfile: suspend (UserModel) -> Unit
+): Result<UserModel> {
+    val fetchResult = try {
+        fetchProfile()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return Result.failure(
+            Exception(
+                "Gagal memuat profil pengguna dari server. Periksa koneksi internet Anda lalu coba lagi.",
+                e
+            )
+        )
+    }
+
+    return when (fetchResult) {
+        is UserProfileFetchResult.Found -> {
+            val existingUser = fetchResult.user
+                ?: return Result.failure(
+                    IllegalStateException("Data profil akun tidak dapat dibaca. Silakan coba lagi atau hubungi admin.")
+                )
+            Result.success(existingUser.copy(uid = uid))
+        }
+
+        UserProfileFetchResult.NotFound -> {
+            val defaultModel = UserModel(
+                uid = uid,
+                email = email,
+                fullName = displayName?.takeIf { it.isNotBlank() } ?: email.substringBefore("@"),
+                role = UserRole.PETANI
+            )
+            try {
+                createDefaultProfile(defaultModel)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Result.failure(
+                    Exception("Gagal membuat profil awal pengguna di server. Silakan coba lagi.", e)
+                )
+            }
+            Result.success(defaultModel)
+        }
     }
 }
