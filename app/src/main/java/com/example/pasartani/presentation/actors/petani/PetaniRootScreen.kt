@@ -387,7 +387,8 @@ fun PetaniDashboardView(
     onNavigateToPesanan: () -> Unit
 ) {
     val totalGrossSales = remember(orders) { orders.sumOf { it.grossTotal } }
-    val readyToWithdraw = remember(orders) { orders.sumOf { it.netFarmerAmount } }
+    val readyToWithdraw = remember(orders) { calculateWithdrawableBalance(orders) }
+    val distributedKg = remember(orders) { orders.filter { it.orderStatus == "RELEASED" }.sumOf { it.volumeKg } }
     val pendingProcessingCount = remember(orders) { orders.count { it.orderStatus != "RELEASED" && it.orderStatus != "REJECTED" } }
     val activeEscrowOrder = remember(orders) {
         orders.firstOrNull {
@@ -464,7 +465,7 @@ fun PetaniDashboardView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = currencyFormat.format(if (readyToWithdraw > 0) readyToWithdraw else 14400000L),
+                            text = currencyFormat.format(readyToWithdraw),
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Black,
                             color = PureWhite
@@ -501,7 +502,7 @@ fun PetaniDashboardView(
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = currencyFormat.format(if (totalGrossSales > 0) totalGrossSales else 48750000L),
+                                text = currencyFormat.format(totalGrossSales),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = PureWhite
@@ -524,7 +525,7 @@ fun PetaniDashboardView(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "32.5 Ton (Grosir)",
+                            text = "${distributedKg / 1000.0} Ton (Grosir)",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFFFDE68A)
@@ -2479,7 +2480,7 @@ fun PetaniDompetView(
 
     val totalGross = orders.sumOf { it.grossTotal }
     val totalFee = orders.sumOf { it.feeAmount }
-    val readyToWithdraw = orders.sumOf { it.netFarmerAmount }
+    val readyToWithdraw = calculateWithdrawableBalance(orders)
     val bankDisplay = currentUser?.poktanProfile?.bankAccount?.let {
         if (it.accountNumber.isNotBlank()) "${it.bankName} - ${it.accountNumber} (${it.accountHolderName.ifBlank { currentUser.fullName }})"
         else null
@@ -2554,6 +2555,7 @@ fun PetaniDompetView(
                         onRequestWithdrawal(readyToWithdraw, bankDisplay)
                         isWithdrawSuccess = true
                     },
+                    enabled = canWithdraw(readyToWithdraw),
                     colors = ButtonDefaults.buttonColors(containerColor = PetaniPrimary),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
