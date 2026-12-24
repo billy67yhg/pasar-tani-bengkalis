@@ -372,7 +372,8 @@ class B2BFirestoreRepository(
         return try {
             commoditiesCollection.document(commodityId).delete().await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -540,7 +541,8 @@ class B2BFirestoreRepository(
             )
             docRef.set(payload).await()
             Result.success(docRef.id)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -563,7 +565,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -584,7 +587,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -615,7 +619,8 @@ class B2BFirestoreRepository(
 
             ordersCollection.document(orderId).update(updates).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -641,7 +646,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -670,7 +676,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -708,7 +715,8 @@ class B2BFirestoreRepository(
             } else {
                 Result.success(false)
             }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -738,7 +746,8 @@ class B2BFirestoreRepository(
 
             ordersCollection.document(orderId).update(updates).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -761,7 +770,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -794,7 +804,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -816,7 +827,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -844,7 +856,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -875,7 +888,8 @@ class B2BFirestoreRepository(
             )
             docRef.set(withdrawal).await()
             Result.success(docRef.id)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1002,7 +1016,8 @@ class B2BFirestoreRepository(
         return try {
             settingsDoc.set(mapOf("feePercentage" to feePercent, "updatedAt" to System.currentTimeMillis())).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1035,7 +1050,8 @@ class B2BFirestoreRepository(
                 )
             ).await()
             Result.success(Unit)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+    catch (e: Exception) {
             Result.failure(e)
         }
     }
